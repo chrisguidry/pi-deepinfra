@@ -96,6 +96,11 @@ lists mean no constraint. The models pi registers are filtered before
 registration, so a dropped model never reaches `/model`, and the bundled skill
 applies the same filter and reports how many models it hid.
 
+pi cannot read settings until a session exists, so a start that only restores
+the stored models (print mode, `--list-models`, `PI_OFFLINE`) shows whatever
+subset the last network refresh stored. The filter is applied on that network
+refresh, once a session exists.
+
 ## Thinking levels
 
 Pi's thinking levels map to the OpenAI-style `reasoning_effort` parameter, which DeepInfra validates against the full scale: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, each measurably different. Every reasoning model gets all of them in the picker. A model counts as reasoning when the catalog tags it `reasoning` or `can-disable-reasoning`: DeepInfra records some models only as the latter, sometimes beside a stale `non-reasoning`, and those still take the full scale. Models tagged `can-disable-reasoning` in the catalog also get an explicit `off` level that sends `reasoning_effort: "none"` and turns reasoning off. Other reasoning models produce reasoning output no matter what the request asks for, so the extension hides `off` on those models.

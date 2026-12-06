@@ -159,16 +159,22 @@ export function toModels(catalog: DeepInfraModel[], filter: ModelFilter = EMPTY_
 // pi publishes the returned list in memory, but persistence is the
 // provider's job: publish() writes the catalog so the next offline start
 // can serve it from context.stored.
+//
+// An undefined filter means the settings could not be read. The stored list
+// was filtered when it was written, so restoring it unchanged is right, and a
+// network pass has to wait for a refresh that can see the settings: a download
+// it could not narrow would persist the whole catalog over the subset the
+// picker and the skill read.
 export async function refreshModels(
   context: RefreshModelsContext,
-  filter: ModelFilter = EMPTY_FILTER,
+  filter: ModelFilter | undefined,
 ): Promise<ProviderModelConfig[]> {
   // pi calls this twice: once with the network off to restore the catalog it
   // already has, then again with the network on. The stored list belongs to the
   // offline pass, which leaves the online pass free to report a failure where pi
   // will surface it. Catching there instead meant a failed fetch put stale
   // prices in the model picker and looked like a successful refresh.
-  if (context.allowNetwork) {
+  if (context.allowNetwork && filter !== undefined) {
     const catalog = await fetchCatalog(context.signal);
     // A token that names no catalog tag is a typo, and a typo here empties the
     // picker. Failing the refresh makes pi surface it instead of silently
@@ -195,6 +201,26 @@ export async function refreshModels(
 }
 
 export default function (pi: ExtensionAPI) {
+  // pi binds its extension runtime after this factory runs, so every action
+  // method, getSettings included, throws until a session exists. The restore
+  // pass that runs during startup is before that point, so it cannot read the
+  // settings and must not try: it only republishes the models pi already
+  // stored, and those were filtered when they were written. A malformed
+  // setting then fails one network refresh instead of emptying the picker.
+  const settingsFilter = (): ModelFilter | undefined => {
+    let settings: { deepinfra?: unknown } | undefined;
+    try {
+      settings = pi.getSettings?.() as { deepinfra?: unknown } | undefined;
+    } catch {
+      // Any reason the settings are not readable (the runtime is not bound yet,
+      // or this context is stale after a session replacement) means there is no
+      // filter to apply, not that there are no models. readFilter stays outside
+      // the guard, so a typo in the settings still fails the refresh.
+      return undefined;
+    }
+    return readFilter(settings?.deepinfra);
+  };
+
   // pi resolves apiKey references from config: $ENV_VAR, ${ENV_VAR}, a
   // literal, or a leading !command (for example
   // "!op read 'op://Vault/Item/credential'"). pi only auto-discovers env
@@ -209,12 +235,10 @@ export default function (pi: ExtensionAPI) {
     api: "openai-completions",
     ...(process.env.DEEPINFRA_API_KEY ? { apiKey: "$DEEPINFRA_API_KEY" } : {}),
     models: [],
-    // The settings are read here rather than at module load, so a change lands
-    // on the next refresh without a reload. getSettings is optional because the
-    // test stub registers only registerProvider.
-    refreshModels: (context) => {
-      const settings = pi.getSettings?.() as { deepinfra?: unknown } | undefined;
-      return refreshModels(context, readFilter(settings?.deepinfra));
-    },
+    // The filter is read on the network pass rather than at module load, so a
+    // change lands on the next refresh without a reload. getSettings is
+    // optional because the test stub registers only registerProvider.
+    refreshModels: (context) =>
+      refreshModels(context, context.allowNetwork ? settingsFilter() : EMPTY_FILTER),
   });
 }

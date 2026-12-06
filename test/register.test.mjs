@@ -83,3 +83,88 @@ test("the registered refreshModels reads the include filter from settings", asyn
   assert.deepEqual(models.map((model) => model.id), ["lab/vision"]);
   assert.deepEqual(published[0].persist.models.map((model) => model.id), ["lab/vision"]);
 });
+
+// pi binds its extension runtime after the factory runs, so every action
+// method, getSettings included, throws until a session exists. The restore pass
+// that runs during startup is before that point, and the catalog it restores was
+// filtered when it was written, so the restore has to go on without the settings
+// rather than leave the picker empty.
+function unreadableSettings() {
+  throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
+}
+
+test("the registered refreshModels restores the stored catalog when settings are unreadable", async (t) => {
+  stubFetch(t, async () => {
+    throw new Error("fetch must not be called");
+  });
+  const { config } = registeredProvider(t, undefined, unreadableSettings);
+
+  const models = await config.refreshModels({
+    allowNetwork: false,
+    signal: new AbortController().signal,
+    stored: { models: [{ id: "stored/model" }], checkedAt: 1 },
+    publish: async () => true,
+  });
+
+  assert.deepEqual(models.map((model) => model.id), ["stored/model"]);
+});
+
+// A typo has to fail a refresh, not the restore. If the restore read the
+// settings it would throw before publishing the stored list, and pi would show
+// an empty provider without a word.
+test("the registered refreshModels restores the stored catalog when a setting is malformed", async (t) => {
+  stubFetch(t, async () => {
+    throw new Error("fetch must not be called");
+  });
+  const { config } = registeredProvider(t, undefined, () => ({ deepinfra: { includes: ["zdr"] } }));
+
+  const models = await config.refreshModels({
+    allowNetwork: false,
+    signal: new AbortController().signal,
+    stored: { models: [{ id: "stored/model" }], checkedAt: 1 },
+    publish: async () => true,
+  });
+
+  assert.deepEqual(models.map((model) => model.id), ["stored/model"]);
+});
+
+// Without the settings there is no subset to apply, and downloading the whole
+// catalog would persist it over the filtered one the picker and the skill read.
+test("the registered refreshModels keeps the stored catalog when settings are unreadable during a network pass", async (t) => {
+  stubFetch(t, async () => {
+    throw new Error("fetch must not be called");
+  });
+  const { config } = registeredProvider(t, undefined, unreadableSettings);
+  const published = [];
+
+  const models = await config.refreshModels({
+    allowNetwork: true,
+    signal: new AbortController().signal,
+    stored: { models: [{ id: "stored/model" }], checkedAt: 1 },
+    publish: async (publication) => {
+      published.push(publication);
+      return true;
+    },
+  });
+
+  assert.deepEqual(models.map((model) => model.id), ["stored/model"]);
+  assert.equal(published.length, 0);
+});
+
+// Only unavailable settings are tolerated. A typo in the settings must still
+// fail the refresh instead of quietly registering every model.
+test("a malformed deepinfra setting still fails the refresh", async (t) => {
+  stubFetch(t, async () => ({ ok: true, json: async () => [] }));
+  const { config } = registeredProvider(t, undefined, () => ({ deepinfra: { includes: ["zdr"] } }));
+
+  await assert.rejects(
+    async () =>
+      config.refreshModels({
+        allowNetwork: true,
+        signal: new AbortController().signal,
+        stored: undefined,
+        publish: async () => true,
+      }),
+    /unknown deepinfra settings key "includes"/,
+  );
+});

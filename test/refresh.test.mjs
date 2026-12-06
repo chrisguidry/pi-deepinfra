@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { CATALOG_CACHE_FILE, readCache } from "../catalog-cache.js";
 import { refreshModels } from "../index.ts";
+import { EMPTY_FILTER } from "../model-filter.js";
 import { stubFetch } from "./stub-fetch.mjs";
 
 // Keep the cache out of the real one, and out of every other test file.
@@ -43,7 +44,7 @@ test("fetches the catalog and publishes it for persistence when network is allow
   stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
   const context = refreshContext({ allowNetwork: true });
 
-  const models = await refreshModels(context);
+  const models = await refreshModels(context, EMPTY_FILTER);
 
   assert.equal(models.length, 1);
   assert.equal(models[0].id, "example/model");
@@ -57,7 +58,7 @@ test("persists the thinking level map with a reasoning model", async (t) => {
   );
   const context = refreshContext({ allowNetwork: true });
 
-  const models = await refreshModels(context);
+  const models = await refreshModels(context, EMPTY_FILTER);
 
   assert.deepEqual(models[0].thinkingLevelMap, {
     minimal: "minimal",
@@ -83,7 +84,7 @@ test("reports a failed network refresh instead of hiding it", async (t) => {
     stored: { models: [{ id: "stored/model" }], checkedAt: 1 },
   });
 
-  await assert.rejects(refreshModels(context), /connection refused/);
+  await assert.rejects(refreshModels(context, EMPTY_FILTER), /connection refused/);
   assert.equal(context.published.length, 0);
 });
 
@@ -94,7 +95,7 @@ test("reports a non-200 catalog response instead of hiding it", async (t) => {
     stored: { models: [{ id: "stored/model" }], checkedAt: 1 },
   });
 
-  await assert.rejects(refreshModels(context), /HTTP 503/);
+  await assert.rejects(refreshModels(context, EMPTY_FILTER), /HTTP 503/);
 });
 
 test("reads only the stored catalog when network is not allowed", async (t) => {
@@ -106,7 +107,7 @@ test("reads only the stored catalog when network is not allowed", async (t) => {
     stored: { models: [{ id: "stored/model" }], checkedAt: 1 },
   });
 
-  const models = await refreshModels(context);
+  const models = await refreshModels(context, EMPTY_FILTER);
 
   assert.equal(models[0].id, "stored/model");
 });
@@ -114,7 +115,7 @@ test("reads only the stored catalog when network is not allowed", async (t) => {
 // The offline pass is the one that keeps the provider usable when the network
 // pass fails, so it must never throw on a missing catalog.
 test("returns no models when nothing is stored and network is not allowed", async () => {
-  const models = await refreshModels(refreshContext({ allowNetwork: false }));
+  const models = await refreshModels(refreshContext({ allowNetwork: false }), EMPTY_FILTER);
 
   assert.deepEqual(models, []);
 });
@@ -131,7 +132,7 @@ test("propagates an abort instead of falling back", async (t) => {
     signal: controller.signal,
   });
 
-  await assert.rejects(refreshModels(context), /aborted/);
+  await assert.rejects(refreshModels(context, EMPTY_FILTER), /aborted/);
 });
 
 // pi keeps only the converted model list, and that conversion drops the tags and
@@ -149,10 +150,34 @@ test("caches the raw catalog for the skill to reuse", async (t) => {
     ]),
   );
 
-  await refreshModels(refreshContext({ allowNetwork: true }));
+  await refreshModels(refreshContext({ allowNetwork: true }), EMPTY_FILTER);
 
   const entry = await readCache(CATALOG_CACHE_FILE);
   assert.deepEqual(entry.data[0].tags, ["openai", "tools", "reasoning"]);
   assert.equal(entry.data[0].pricing.discount, 0.5);
   assert.equal(entry.data[0].is_partner, false);
+});
+
+// The filter is a settings snapshot, and pi cannot read settings until a
+// session exists. A refresh that runs before then has no subset to apply, and
+// fetching the whole catalog would replace the filtered one.
+test("leaves the stored catalog alone when no filter is available", async (t) => {
+  stubFetch(t, async () => {
+    throw new Error("fetch must not be called");
+  });
+  const context = refreshContext({
+    allowNetwork: true,
+    stored: { models: [{ id: "stored/model" }], checkedAt: 1 },
+  });
+
+  const models = await refreshModels(context, undefined);
+
+  assert.equal(models[0].id, "stored/model");
+  assert.equal(context.published.length, 0);
+});
+
+test("returns no models when no filter is available and nothing is stored", async () => {
+  const models = await refreshModels(refreshContext({ allowNetwork: true }), undefined);
+
+  assert.deepEqual(models, []);
 });
