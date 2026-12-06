@@ -9,5 +9,11 @@
     "noEmit": true,
     "allowJs": true
   },
-  "include": ["index.ts", "catalog-cache.js"]
+  "include": ["index.ts", "catalog-cache.js"],
+  // allowJs lets index.ts import catalog-cache.js and resolve its exports; it
+  // does not typecheck that file's body, which is what checkJs would add.
+  // checkJs is program-wide, so turning it on here means annotating
+  // catalog-cache.js, and putting the tests in the program means annotating the
+  // skill's scripts they import. Those are plain JavaScript with no
+  // annotations, so tsc's job in this package is the extension alone.
 }

@@ -5,7 +5,7 @@
 // registers with, so a model the agent recommends is always a model pi can
 // actually route to. Re-implementing the filter here would let the two drift.
 import { CATALOG_CACHE_FILE, CATALOG_TTL_MS, isFresh, readCache, writeCache } from "../../../catalog-cache.js";
-import { effectiveTags, isServingTextModel, toModel } from "../../../index.ts";
+import { isServingTextModel, toModel } from "../../../index.ts";
 
 export const MODELS_URL = "https://api.deepinfra.com/models/list";
 
@@ -49,7 +49,7 @@ export function availableEfforts(thinkingLevelMap) {
 
 export function toRow(model) {
   const registered = toModel(model);
-  const tags = effectiveTags(model);
+  const tags = model.tags;
   return {
     id: registered.id,
     spec: `${PROVIDER_ID}/${registered.id}`,

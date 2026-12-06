@@ -28,9 +28,10 @@ Prices arrive in two units, and only one of them is named the way it behaves.
   cents per token. Dollars per million is `value * 10000`.
 - `discount` is the **fraction off** the list price, so `0.3` means pay 70%.
   DeepInfra's model pages show both figures side by side, with the discounted
-  one as the price today. The GLM-5.3-Flash page renders `$0.075 in $0.25 out
-  $0.015 cached` next to `/ 1M tokens $0.15 in $0.50 out $0.03 cached`. The
-  script and the provider both register the discounted price.
+  one as the price today. The DeepSeek-V4.1-Flash page renders `$0.14 in $0.42
+  out $0.0042 cached` next to `/ 1M tokens $0.20 in $0.60 out $0.006 cached`,
+  its 30% discount off the list price. The script and the provider both register
+  the discounted price.
 - `rate_per_input_token_cached` is a **multiplier on the input price**, not a
   price. `0.2` means cache reads cost 20% of input. The multiplier applies to
   the discounted input price, which is what makes the cached figure match the
@@ -75,20 +76,6 @@ reasoning: one that accepts `reasoning_effort: "none"` has reasoning to
 disable. The tag pair describes the default, not a contradiction — a
 `non-reasoning` model carrying the tag answers without reasoning until the
 request asks otherwise.
-
-## Catalog patches
-
-DeepInfra sometimes omits a capability tag its endpoint still serves. Kimi-K3
-is the standing example: the catalog lists no reasoning tag, but the endpoint
-accepts `reasoning_effort` and honors `none`, and the model reasons by default.
-The extension carries a small override table keyed by model id that adds the
-missing tags, so the tag reading above still decides everything and nothing
-else about the model is restated. It is a patch list for observed gaps, not a
-model catalog.
-
-The `overrideAnomalies` diagnostic compares that table to the live catalog. An
-entry whose model vanished, or whose tags the catalog has since added, is one to
-delete, so the table cleans itself up instead of growing.
 
 ## Zero retention
 

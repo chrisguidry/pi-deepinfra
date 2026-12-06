@@ -95,31 +95,6 @@ const FULL_EFFORT_SCALE: Record<string, string> = {
   max: "max",
 };
 
-// DeepInfra occasionally omits from a catalog entry a capability the endpoint
-// still serves, and every consumer here reads capabilities from tags, so the
-// gap silently registers the model without the capability. Each entry adds the
-// tags one observed model is missing; nothing else about the model is listed.
-// Delete an entry once the catalog carries the tag, which the skill's
-// overrideAnomalies reports.
-const TAG_OVERRIDES: Record<string, string[]> = {
-  // Serves reasoning_effort, including "none", but the catalog lists no
-  // reasoning tag, so it registered as a non-reasoning model and pi never sent
-  // an effort. This is the tag pair the catalog gives the otherwise identical
-  // Kimi-K2.6.
-  "moonshotai/Kimi-K3": ["reasoning", "can-disable-reasoning"],
-};
-
-// The tags a model is treated as having: its catalog tags, plus any override.
-export function effectiveTags(model: DeepInfraModel): string[] {
-  const added = TAG_OVERRIDES[model.model_name];
-  return added ? [...new Set([...model.tags, ...added])] : model.tags;
-}
-
-// The overrides, for the skill to check against the live catalog.
-export function tagOverrides(): { model: string; tags: string[] }[] {
-  return Object.entries(TAG_OVERRIDES).map(([model, tags]) => ({ model, tags }));
-}
-
 // DeepInfra records reasoning two ways: the `reasoning` tag on models that
 // reason by default, and `can-disable-reasoning` on models where
 // `reasoning_effort: "none"` turns it off. Several models carry only the
@@ -138,7 +113,7 @@ function thinkingLevelMap(tags: string[]): ThinkingLevelMap | undefined {
 }
 
 export function toModel(model: DeepInfraModel): ProviderModelConfig {
-  const tags = effectiveTags(model);
+  const tags = model.tags;
   const contextWindow =
     model.max_tokens && model.max_tokens > 0 ? model.max_tokens : DEFAULT_CONTEXT_WINDOW;
   return {

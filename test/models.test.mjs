@@ -27,6 +27,16 @@ const NAME_CASES = [
   { name: "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo", expected: "metallama318b" },
   { name: "Mistral-Nemo-Instruct-2407", expected: "mistralnemo" },
   { name: "claude-opus-4-7-high", expected: "claudeopus47high" },
+  // `it` is Gemma's word for instruction-tuned, the same family as `instruct`.
+  { name: "google/gemma-4-26B-A4B-it", expected: "gemma426ba4b" },
+  { name: "google/gemma-4-31B-it-turbo", expected: "gemma431b" },
+  // A source fences a release date in parentheses or drops it before an effort
+  // word, so it is not always the last token.
+  { name: "Claude Haiku 4.5 (20251001)", expected: "claudehaiku45" },
+  { name: "Qwen3.7-Max (20260517)", expected: "qwen37max" },
+  { name: "Qwen3.8-Max (0902)", expected: "qwen38max" },
+  { name: "Gemini 2.5 Flash (Apr 2025)", expected: "gemini25flash" },
+  { name: "DeepSeek-V4.1-Flash-20261017 (Max)", expected: "deepseekv41flashmax" },
 ];
 
 test("normalizes names across sources to one key", async (t) => {
@@ -168,6 +178,49 @@ test("leaves a name alone when there is no effort suffix to remove", () => {
   assert.equal(effortlessName("glm5.3flash"), null);
   assert.equal(effortlessName("glm5.3max"), "glm5.3");
   assert.equal(effortlessName("max"), null);
+});
+
+// A source name can carry a snapshot date between the model and its effort
+// word; the base the effort fallback returns must shed that date to meet the
+// undated catalog name.
+test("sheds a snapshot date between the model and its effort word", () => {
+  assert.equal(effortlessName("deepseekv41flash0902max"), "deepseekv41flash");
+  assert.equal(effortlessName("qwen38max"), "qwen38");
+});
+
+// Gemma's `it` suffix is instruction tuning, so the whole family collapses onto
+// the plain name and shares its score.
+test("matches Gemma's it variants to the plain name", () => {
+  const models = [
+    toRow(catalogModel({ model_name: "google/gemma-4-31B-it" })),
+    toRow(catalogModel({ model_name: "google/gemma-4-31B-it-turbo" })),
+  ];
+  const { pairs, shared } = matchScores(models, [{ name: "Gemma 4 31B", score: 70.2 }]);
+
+  assert.equal(pairs.length, 2);
+  assert.equal(pairs.every((pair) => pair.shared), true);
+  assert.equal(shared[0].models.length, 2);
+});
+
+// The sources spell a dated build as `Claude Haiku 4.5 (20251001)`; the date
+// sits in parentheses, not at the end, and still joins the undated catalog id.
+test("matches a date fenced in parentheses", () => {
+  const models = [toRow(catalogModel({ model_name: "anthropic/claude-haiku-4-5" }))];
+  const { pairs } = matchScores(models, [{ name: "Claude Haiku 4.5 (20251001)", score: 71 }]);
+
+  assert.equal(pairs.length, 1);
+  assert.equal(pairs[0].score, 71);
+});
+
+// A date can sit before an effort word (`...-20261017 (Max)`); normalization
+// sheds the date and the effort fallback picks up the rest.
+test("matches a date before an effort word", () => {
+  const models = [toRow(catalogModel({ model_name: "deepseek-ai/DeepSeek-V4.1-Flash" }))];
+  const { pairs } = matchScores(models, [{ name: "DeepSeek-V4.1-Flash-20261017 (Max)", score: 80.5, votes: 1200 }]);
+
+  assert.equal(pairs.length, 1);
+  assert.equal(pairs[0].score, 80.5);
+  assert.equal(pairs[0].viaEffort, true);
 });
 
 test("reports a model no source scored instead of dropping it", () => {
