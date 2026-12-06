@@ -110,11 +110,82 @@ test("show describes one model without a score source", () => {
   assert.match(output, /minimal, low, medium, high, xhigh, max/);
 });
 
+function runShowAgainstCache(cacheHome, id) {
+  return execFileSync(process.execPath, [SCRIPT, "show", id], {
+    encoding: "utf8",
+    env: { ...process.env, XDG_CACHE_HOME: cacheHome },
+  });
+}
+
+// `show` is an inspection command, so it must find a model even when the
+// settings filter hides it, and say that it did.
+test("show finds a filtered-out model and prints the hidden note", async () => {
+  const cacheHome = mkdtempSync(join(tmpdir(), "deepinfra-cli-show-hidden-"));
+  const previous = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = cacheHome;
+  try {
+    await writeCache(CATALOG_CACHE_FILE, {
+      data: CATALOG,
+      filter: { include: ["reasoning"], exclude: [] },
+    });
+  } finally {
+    process.env.XDG_CACHE_HOME = previous;
+  }
+
+  const output = runShowAgainstCache(cacheHome, "lab/small-model");
+
+  assert.match(output, /deepinfra\/lab\/small-model/);
+  assert.match(output, /hidden by your deepinfra settings \(include reasoning\)/);
+});
+
+test("show does not print the hidden note for a model the filter keeps", async () => {
+  const cacheHome = mkdtempSync(join(tmpdir(), "deepinfra-cli-show-kept-"));
+  const previous = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = cacheHome;
+  try {
+    await writeCache(CATALOG_CACHE_FILE, {
+      data: CATALOG,
+      filter: { include: ["reasoning"], exclude: [] },
+    });
+  } finally {
+    process.env.XDG_CACHE_HOME = previous;
+  }
+
+  const output = runShowAgainstCache(cacheHome, "lab/big-model");
+
+  assert.doesNotMatch(output, /hidden by your deepinfra settings/);
+});
+
 test("an unknown sort fails with the alternatives", () => {
   assert.throws(
     () => execFileSync(process.execPath, [SCRIPT, "list", "--sort", "score", "--catalog", catalogPath], { encoding: "utf8", stdio: "pipe" }),
     /unknown sort: score/,
   );
+});
+
+// The provider stores the settings filter it applied in the cache, so a skill
+// run after a refresh honors the same subset and says it did.
+test("list honors the cached settings filter and reports what it hid", async () => {
+  const cacheHome = mkdtempSync(join(tmpdir(), "deepinfra-cli-filter-"));
+  const previous = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = cacheHome;
+  try {
+    await writeCache(CATALOG_CACHE_FILE, {
+      data: CATALOG,
+      filter: { include: ["reasoning"], exclude: [] },
+    });
+  } finally {
+    process.env.XDG_CACHE_HOME = previous;
+  }
+
+  const output = execFileSync(process.execPath, [SCRIPT, "list"], {
+    encoding: "utf8",
+    env: { ...process.env, XDG_CACHE_HOME: cacheHome },
+  });
+
+  assert.match(output, /lab\/big-model/);
+  assert.doesNotMatch(output, /lab\/small-model/);
+  assert.match(output, /settings: include reasoning — 1 of 2 hidden by your deepinfra settings/);
 });
 
 // The provider writes this file on every refresh. The skill must find it at the

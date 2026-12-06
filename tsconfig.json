@@ -9,9 +9,10 @@
     "noEmit": true,
     "allowJs": true
   },
-  "include": ["index.ts", "catalog-cache.js"],
-  // allowJs lets index.ts import catalog-cache.js and resolve its exports; it
-  // does not typecheck that file's body, which is what checkJs would add.
+  "include": ["index.ts", "catalog-cache.js", "model-filter.js"],
+  // allowJs lets index.ts import catalog-cache.js and model-filter.js and
+  // resolve their exports; it does not typecheck their bodies, which is what
+  // checkJs would add.
   // checkJs is program-wide, so turning it on here means annotating
   // catalog-cache.js, and putting the tests in the program means annotating the
   // skill's scripts they import. Those are plain JavaScript with no

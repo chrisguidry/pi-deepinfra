@@ -2,6 +2,8 @@ import type { Api, Model, RefreshModelsContext, ThinkingLevelMap } from "@earend
 import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 
 import { CATALOG_CACHE_FILE, writeCache } from "./catalog-cache.js";
+import { EMPTY_FILTER, matchesFilter, readFilter, validateFilter } from "./model-filter.js";
+import type { ModelFilter } from "./model-filter.js";
 
 const PROVIDER_ID = "deepinfra";
 const PROVIDER_NAME = "DeepInfra";
@@ -141,8 +143,12 @@ async function fetchCatalog(signal?: AbortSignal): Promise<DeepInfraModel[]> {
   return (await response.json()) as DeepInfraModel[];
 }
 
-export function toModels(catalog: DeepInfraModel[]): ProviderModelConfig[] {
+// The settings filter runs before conversion so a model that pi cannot route
+// to is dropped before it reaches /model. The filter is a snapshot passed by
+// the caller, so a settings change lands on the next refresh.
+export function toModels(catalog: DeepInfraModel[], filter: ModelFilter = EMPTY_FILTER): ProviderModelConfig[] {
   return catalog
+    .filter((model) => matchesFilter(model, filter))
     .filter(isServingTextModel)
     .map(toModel)
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -151,7 +157,10 @@ export function toModels(catalog: DeepInfraModel[]): ProviderModelConfig[] {
 // pi publishes the returned list in memory, but persistence is the
 // provider's job: publish() writes the catalog so the next offline start
 // can serve it from context.stored.
-export async function refreshModels(context: RefreshModelsContext): Promise<ProviderModelConfig[]> {
+export async function refreshModels(
+  context: RefreshModelsContext,
+  filter: ModelFilter = EMPTY_FILTER,
+): Promise<ProviderModelConfig[]> {
   // pi calls this twice: once with the network off to restore the catalog it
   // already has, then again with the network on. The stored list belongs to the
   // offline pass, which leaves the online pass free to report a failure where pi
@@ -159,11 +168,17 @@ export async function refreshModels(context: RefreshModelsContext): Promise<Prov
   // prices in the model picker and looked like a successful refresh.
   if (context.allowNetwork) {
     const catalog = await fetchCatalog(context.signal);
+    // A token that names no catalog tag is a typo, and a typo here empties the
+    // picker. Failing the refresh makes pi surface it instead of silently
+    // registering nothing.
+    validateFilter(filter, catalog);
     // pi keeps only the converted models, and that conversion drops the tags
     // and discount fields the skill filters on. Caching the raw download is
-    // what lets the skill answer without fetching the same bytes again.
-    await writeCache(CATALOG_CACHE_FILE, { data: catalog });
-    const models = toModels(catalog);
+    // what lets the skill answer without fetching the same bytes again; the
+    // filter is stored alongside so the skill knows which subset the bytes
+    // describe.
+    await writeCache(CATALOG_CACHE_FILE, { data: catalog, filter });
+    const models = toModels(catalog, filter);
     await context.publish({
       persist: {
         models: models as unknown as Model<Api>[],
@@ -192,6 +207,12 @@ export default function (pi: ExtensionAPI) {
     api: "openai-completions",
     ...(process.env.DEEPINFRA_API_KEY ? { apiKey: "$DEEPINFRA_API_KEY" } : {}),
     models: [],
-    refreshModels,
+    // The settings are read here rather than at module load, so a change lands
+    // on the next refresh without a reload. getSettings is optional because the
+    // test stub registers only registerProvider.
+    refreshModels: (context) => {
+      const settings = pi.getSettings?.() as { deepinfra?: unknown } | undefined;
+      return refreshModels(context, readFilter(settings?.deepinfra));
+    },
   });
 }

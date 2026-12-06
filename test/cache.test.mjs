@@ -111,3 +111,20 @@ test("refresh fetches even when the copy is fresh", async (t) => {
   assert.equal(origin.kind, "network");
   assert.equal(catalog[0].model_name, "lab/model");
 });
+
+// The provider stores the settings filter it applied in the cache. A refresh
+// rewrites the entry with fresh bytes, so it must carry the filter along or
+// the rewritten catalog reads as unfiltered.
+test("a refresh keeps the cached filter in the rewritten entry", async (t) => {
+  await writeCache(CATALOG_CACHE_FILE, {
+    data: [{ ...SERVING_MODEL, model_name: "lab/cached" }],
+    filter: { include: ["zdr"], exclude: [] },
+  });
+  stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
+
+  const { filter } = await loadCatalog({ refresh: true });
+  const rewritten = await readCache(CATALOG_CACHE_FILE);
+
+  assert.deepEqual(filter, { include: ["zdr"], exclude: [] });
+  assert.deepEqual(rewritten.filter, { include: ["zdr"], exclude: [] });
+});

@@ -20,6 +20,11 @@ The `tools` requirement is not optional. pi sends tool definitions on every
 request, and DeepInfra rejects a request carrying them with HTTP 405 when the
 model cannot call tools. That filter takes about 97 of 377 entries.
 
+The provider also applies `deepinfra.include` and `deepinfra.exclude` from pi
+settings before registration, so the skill reads the same subset: `include` is
+a conjunction and `exclude` a disjunction, and `zdr` is a quasi-tag for the
+zero-retention set. A run prints how many serving models the filter hid.
+
 ## Pricing
 
 Prices arrive in two units, and only one of them is named the way it behaves.

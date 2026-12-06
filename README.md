@@ -70,6 +70,32 @@ DeepInfra publishes a list price per token and a `discount` that is the fraction
 
 Every model is registered with `supportsDeveloperRole: false`. DeepInfra's OpenAI-compatible endpoint accepts only the `system`, `user`, `assistant`, and `tool` roles, and without the override pi sends the system prompt as a `developer` message on reasoning models, which DeepInfra rejects with HTTP 422.
 
+## Narrowing the model list
+
+DeepInfra serves over 400 models, and every serving one registers by default.
+To keep `/model` to a subset, set `include` and `exclude` under `deepinfra` in
+`~/.pi/agent/settings.json`:
+
+```json
+{
+  "deepinfra": {
+    "include": ["zdr", "multimodal"],
+    "exclude": ["fp4"]
+  }
+}
+```
+
+A token is a DeepInfra tag, like `tools`, `multimodal`, or `reasoning`, matched
+exactly against the catalog. `zdr` is the one token that is not a tag: it means
+DeepInfra-hosted (zero retention), and reads true when the catalog's `zdr`
+field is set and otherwise for non-partner models.
+
+`include` is a conjunction: every token must match, or the model is dropped.
+`exclude` is a disjunction: any matching token drops the model. Absent or empty
+lists mean no constraint. The models pi registers are filtered before
+registration, so a dropped model never reaches `/model`, and the bundled skill
+applies the same filter and reports how many models it hid.
+
 ## Thinking levels
 
 Pi's thinking levels map to the OpenAI-style `reasoning_effort` parameter, which DeepInfra validates against the full scale: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, each measurably different. Every reasoning model gets all of them in the picker. A model counts as reasoning when the catalog tags it `reasoning` or `can-disable-reasoning`: DeepInfra records some models only as the latter, sometimes beside a stale `non-reasoning`, and those still take the full scale. Models tagged `can-disable-reasoning` in the catalog also get an explicit `off` level that sends `reasoning_effort: "none"` and turns reasoning off. Other reasoning models produce reasoning output no matter what the request asks for, so the extension hides `off` on those models.

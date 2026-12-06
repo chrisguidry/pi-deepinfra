@@ -47,14 +47,19 @@ export function isFresh(entry, maxAgeMs, now = Date.now()) {
 // failure reach the caller: the data is already in hand either way.
 //
 // `fetchedAt` is settable because a revalidated response restarts the window
-// without new bytes.
-export async function writeCache(name, { data, etag = undefined, fetchedAt = Date.now() }) {
+// without new bytes. `filter` is the settings filter the provider applied, so
+// the skill knows which subset the cached bytes describe.
+/**
+ * @param {string} name
+ * @param {{ data: unknown, etag?: string, fetchedAt?: number, filter?: import("./model-filter.js").ModelFilter }} options
+ */
+export async function writeCache(name, { data, etag = undefined, fetchedAt = Date.now(), filter = undefined }) {
   try {
     const directory = cacheDirectory();
     await mkdir(directory, { recursive: true });
     const target = join(directory, name);
     const temporary = `${target}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify({ fetchedAt, etag, data }));
+    await writeFile(temporary, JSON.stringify({ fetchedAt, etag, filter, data }));
     await rename(temporary, target);
   } catch {
     // Ignored on purpose.

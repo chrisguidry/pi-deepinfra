@@ -75,6 +75,9 @@ Prices are DeepInfra's current price, with any temporary discount applied.
 Results are cached for a few hours, and the footer says where each number came
 from. `--refresh` ignores the cache when you want the bytes fetched again.
 
+Your `deepinfra.include` and `deepinfra.exclude` settings narrow the same list
+pi registers, and a run says how many models they hid.
+
 ## Choosing a model for a subagent
 
 The `spec` field is exactly what pi's `model` parameter wants:

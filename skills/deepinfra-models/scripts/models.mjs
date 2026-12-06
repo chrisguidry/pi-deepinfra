@@ -5,7 +5,8 @@
 //
 // Run it with the --help flag for the full option list.
 import { describeAge } from "../../../catalog-cache.js";
-import { blendedPrice, loadCatalog, toRows } from "./catalog.mjs";
+import { describeFilter, filterIsEmpty } from "../../../model-filter.js";
+import { blendedPrice, countServing, loadCatalog, toRows } from "./catalog.mjs";
 import { catalogAnomalies, joinAnomalies, summarize } from "./diagnostics.mjs";
 import { matchScores, rankByValue } from "./match.mjs";
 import { SOURCES, parseCsv, scoresFromJson } from "./sources.mjs";
@@ -217,11 +218,13 @@ async function loadScores(options) {
 
 async function scoreCommand(options) {
   const refresh = options.flags.has("refresh");
-  const [{ catalog, origin: catalogOrigin }, source] = await Promise.all([
+  const [{ catalog, origin: catalogOrigin, filter }, source] = await Promise.all([
     loadCatalog({ path: options.values.catalog, refresh }),
     loadScores(options),
   ]);
-  const models = toRows(catalog);
+  const models = toRows(catalog, filter);
+  const servingTotal = countServing(catalog);
+  const hidden = servingTotal - models.length;
   let scores = source.scores;
   const minVotes = Number(options.values["min-votes"] ?? 0);
   if (minVotes > 0) scores = scores.filter((score) => (score.votes ?? 0) >= minVotes);
@@ -303,6 +306,9 @@ async function scoreCommand(options) {
     console.log(`score taken from an effort variant (^) (${effortDerived.length}): ${listed.join(", ")}` +
       (effortDerived.length > listed.length ? `, and ${effortDerived.length - listed.length} more` : ""));
   }
+  if (hidden > 0) {
+    console.log(`settings: ${describeFilter(filter)} — ${hidden} of ${servingTotal} hidden by your deepinfra settings`);
+  }
   printFindings(findings, { full: options.flags.has("diagnose") });
   console.log(FLAG_LEGEND);
 }
@@ -310,13 +316,17 @@ async function scoreCommand(options) {
 async function showCommand(options) {
   const id = options.values.model;
   if (!id) throw new Error("show needs a model id");
-  const { catalog, origin } = await loadCatalog({
+  const { catalog, origin, filter } = await loadCatalog({
     path: options.values.catalog,
     refresh: options.flags.has("refresh"),
   });
-  const models = toRows(catalog);
-  const model = models.find((m) => m.id === id || m.id.endsWith(`/${id}`));
+  // `show` is an inspection command, so it ignores the settings filter and
+  // finds the model in the full serving set; a hidden model is still real.
+  const serving = toRows(catalog);
+  const model = serving.find((m) => m.id === id || m.id.endsWith(`/${id}`));
   if (!model) throw new Error(`not a serving DeepInfra model: ${id}`);
+  // The settings filter hides what pi can route to, not what exists.
+  const hidden = !filterIsEmpty(filter) && !toRows(catalog, filter).some((m) => m.id === model.id);
   if (options.json) {
     console.log(JSON.stringify(model, null, 2));
     return;
@@ -334,6 +344,7 @@ async function showCommand(options) {
   thinking      ${model.efforts.length > 0 ? model.efforts.join(", ") : "not a reasoning model"}
   tags          ${model.tags.join(", ")}`);
   console.log(`prices        catalog ${describeOrigin(origin)}`);
+  if (hidden) console.log(`hidden by your deepinfra settings (${describeFilter(filter)})`);
   if (model.description) console.log(`\n${model.description}`);
 }
 
@@ -354,11 +365,13 @@ async function main() {
   }
   if (options.command !== "list") throw new Error(`unknown command: ${options.command}`);
 
-  const { catalog, origin } = await loadCatalog({
+  const { catalog, origin, filter } = await loadCatalog({
     path: options.values.catalog,
     refresh: options.flags.has("refresh"),
   });
-  const models = toRows(catalog);
+  const models = toRows(catalog, filter);
+  const servingTotal = countServing(catalog);
+  const hidden = servingTotal - models.length;
   const scoped = sortModels(
     models.filter((model) => matchesFilters(model, options.values, options.flags)),
     options.values.sort,
@@ -388,6 +401,9 @@ async function main() {
     `${models.length - scoped.length} filtered out` + (scoped.length > shown.length ? `, ${scoped.length - shown.length} past the limit` : ""));
   console.log("Prices are DeepInfra's current price, list price with any discount applied.");
   console.log(`data: catalog ${describeOrigin(origin)}`);
+  if (hidden > 0) {
+    console.log(`settings: ${describeFilter(filter)} — ${hidden} of ${servingTotal} hidden by your deepinfra settings`);
+  }
   printFindings(findings, { full: options.flags.has("diagnose") });
   console.log(FLAG_LEGEND);
 }
