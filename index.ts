@@ -21,9 +21,7 @@ interface DeepInfraPricing {
   cents_per_input_token?: number | null;
   cents_per_output_token?: number | null;
   rate_per_input_token_cached?: number | null;
-  rate_per_input_token_cache_write?: number | null;
   discount?: number | null;
-  rate_per_explicit_cache_write_token?: Record<string, number> | null;
 }
 
 interface DeepInfraModel {
@@ -76,7 +74,11 @@ function costFor(model: DeepInfraModel): ProviderModelConfig["cost"] {
     input,
     output: perMillion(model.pricing?.cents_per_output_token) * multiplier,
     cacheRead: perMillionCached(model.pricing?.rate_per_input_token_cached, input),
-    cacheWrite: perMillionCached(model.pricing?.rate_per_input_token_cache_write, input),
+    // DeepInfra bills cache reads but not writes: a warm request reports
+    // `cached_tokens` and leaves `cache_write_tokens` null, and the catalog's
+    // `rate_per_input_token_cache_write` is null on every model. The TTL map it
+    // publishes prices opt-in explicit caching, which this API never requests.
+    cacheWrite: 0,
   };
 }
 

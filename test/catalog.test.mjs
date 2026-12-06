@@ -14,7 +14,6 @@ function catalogModel(overrides = {}) {
       cents_per_input_token: 9e-6,
       cents_per_output_token: 1.8e-5,
       rate_per_input_token_cached: 0.2,
-      rate_per_input_token_cache_write: null,
     },
     ...overrides,
   };

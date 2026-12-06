@@ -41,11 +41,13 @@ Prices arrive in two units, and only one of them is named the way it behaves.
   price. `0.2` means cache reads cost 20% of input. The multiplier applies to
   the discounted input price, which is what makes the cached figure match the
   page.
-- `rate_per_input_token_cache_write` is null on every model, so cache writes
-  register as free. `rate_per_explicit_cache_write_token` holds the real cost of
-  opt-in explicit caching as a map of TTL to multiplier, `{"5m": 1.25, "1h":
-  2.0}`, alongside `explicit_cache_granularity_tokens`. pi's automatic caching
-  is not that feature.
+- `rate_per_input_token_cache_write` is null on every model, and DeepInfra does
+  not bill a cache write at all: a warm request reports `cached_tokens` and
+  leaves `cache_write_tokens` null. Writes register as free because they are.
+  `rate_per_explicit_cache_write_token` prices opt-in explicit caching as a map
+  of TTL to multiplier, `{"5m": 1.25, "1h": 2.0}`, alongside
+  `explicit_cache_granularity_tokens`; an `openai-completions` request never
+  asks for that feature, so the extension ignores both fields.
 - `rate_per_service_tier_priority` (1.5) and `rate_per_service_tier_flex` (0.8)
   are multipliers for DeepInfra's priority and flex tiers. pi has no concept of
   a service tier, so the registered price is the standard one.
