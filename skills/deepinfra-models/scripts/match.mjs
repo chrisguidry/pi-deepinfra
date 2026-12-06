@@ -8,7 +8,10 @@
 // wrong model, which is worse.
 import { blendedPrice } from "./catalog.mjs";
 
-const PACKAGING_SUFFIXES = ["instruct", "chat", "turbo", "fp8", "bf16", "awq", "gptq", "gguf"];
+// `it` is Gemma's word for instruction-tuned, the same family as `instruct`.
+// Every catalog id ending in `-it` is a Google gemma or codegemma variant, and
+// none ends in the word itself.
+export const PACKAGING_SUFFIXES = ["instruct", "chat", "turbo", "fp8", "bf16", "awq", "gptq", "gguf", "it"];
 
 // The Arena logs the same model once per reasoning effort (`glm-5.3-max`,
 // `deepseek-v4-flash-high`), so a catalog model with no row of its own often has
@@ -16,14 +19,21 @@ const PACKAGING_SUFFIXES = ["instruct", "chat", "turbo", "fp8", "bf16", "awq", "
 //
 // `xhigh` is listed before `high` because every xhigh name also ends in high,
 // and stripping the shorter one first would leave a stray `x` behind.
-const EFFORT_SUFFIXES = ["minimal", "medium", "xhigh", "high", "low", "max"];
+export const EFFORT_SUFFIXES = ["minimal", "medium", "xhigh", "high", "low", "max"];
 const MINIMUM_KEY_LENGTH = 4;
 
 export function normalizeName(name) {
   let normalized = name.toLowerCase().split("/").pop() ?? "";
-  normalized = normalized.replace(/[-_]?\d{4}-\d{2}-\d{2}$/, "");
-  normalized = normalized.replace(/[-_]?\d{8}$/, "");
-  normalized = normalized.replace(/[-_]?\d{4}$/, "");
+  // A source fences a release date in parentheses or drops it before an effort
+  // word, so a date is not always the last token. Strip the punctuation around
+  // it first, then the token itself wherever it sits. Only unambiguously-a-date
+  // tokens go: a full YYYY-MM-DD or YYYYMMDD, a bare month-year, or a trailing
+  // 4-digit snapshot. A number that distinguishes two models, like the 2 in
+  // DeepSeek-V3.2, is never touched.
+  normalized = normalized.replace(/\(?\d{4}-\d{2}-\d{2}\)?/g, "");
+  normalized = normalized.replace(/\(?(?:19|20)\d{6}\)?/g, "");
+  normalized = normalized.replace(/\s*\((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{4}\)\s*/g, "");
+  normalized = normalized.replace(/\s*[-_]?\(?\d{4}\)?\s*$/g, "");
   // Packaging suffixes stack, as in `Meta-Llama-3.1-8B-Instruct-Turbo`, so keep
   // stripping until none is left.
   let previous;
@@ -58,7 +68,12 @@ function indexByNormalizedName(rows, nameOf) {
 export function effortlessName(key) {
   for (const suffix of EFFORT_SUFFIXES) {
     if (!key.endsWith(suffix)) continue;
-    const stripped = key.slice(0, -suffix.length);
+    let stripped = key.slice(0, -suffix.length);
+    // A snapshot date can sit between the model and its effort word
+    // (`...-0731-max`). It survived normalization because it was not the last
+    // token, so drop it from the base before returning what a catalog name
+    // would match.
+    stripped = stripped.replace(/\d{4}$/, "");
     if (stripped.length >= MINIMUM_KEY_LENGTH) return stripped;
   }
   return null;

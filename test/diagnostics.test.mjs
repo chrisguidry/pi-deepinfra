@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { toRow } from "../skills/deepinfra-models/scripts/catalog.mjs";
-import { catalogAnomalies, joinAnomalies, overrideAnomalies, summarize } from "../skills/deepinfra-models/scripts/diagnostics.mjs";
+import { catalogAnomalies, joinAnomalies, summarize } from "../skills/deepinfra-models/scripts/diagnostics.mjs";
 
 function row(overrides = {}) {
   return toRow({
@@ -71,32 +71,55 @@ test("reports nothing when every model joins a score", () => {
 });
 
 test("groups a family that shares one benchmark name", () => {
-  const models = [row({ model_name: "a/one" }), row({ model_name: "a/one-0731" })];
-  const findings = joinAnomalies(models, [{ name: "a-one", score: 1 }]);
+  const models = [
+    row({ model_name: "deepseek-ai/DeepSeek-V4-Flash" }),
+    row({ model_name: "deepseek-ai/DeepSeek-V4-Flash-0731" }),
+  ];
+  const findings = joinAnomalies(models, [{ name: "DeepSeek-V4-Flash", score: 1 }]);
 
   assert.deepEqual(kinds(findings), ["shared-score"]);
   assert.equal(findings[0].subject, "2 models");
 });
 
-test("names the source side when only the source has the extra word", () => {
+// A family of two ids that never joined a score has nothing to share; reporting
+// it would contradict the ranking, which marks no such family with `~`.
+test("stays quiet about a family that never joined a score", () => {
+  const models = [row({ model_name: "a/one" }), row({ model_name: "a/one-0731" })];
+  const findings = joinAnomalies(models, [{ name: "some-other-model", score: 1 }]);
+
+  assert.deepEqual(kinds(findings), []);
+});
+
+// An effort word on the source side is one the matcher could strip, so it stays
+// a near-miss. `it` survives here because the source spells it space-separated
+// (`Gemma 4 31B IT`), which normalization does not strip.
+test("reports a near-miss for a suffix the matcher could strip", () => {
   const findings = joinAnomalies(
-    [row({ model_name: "google/gemini-3.1-pro" })],
-    [{ name: "gemini-3.1-pro-preview", score: 1 }],
+    [row({ model_name: "google/gemma-4-31B-it" })],
+    [{ name: "Gemma 4 31B IT", score: 1 }],
   );
 
   assert.deepEqual(kinds(findings), ["near-miss"]);
   assert.match(findings[0].subject, /on the source name/);
-  assert.match(findings[0].hint, /stripping "preview" from the source name/);
+  assert.match(findings[0].hint, /stripping "it" from the source name/);
 });
 
-test("names the catalog side when only the catalog has the extra word", () => {
-  const findings = joinAnomalies(
-    [row({ model_name: "google/gemma-4-26B-A4B-it" })],
-    [{ name: "gemma-4-26b-a4b", score: 1 }],
-  );
+// A version digit, a size tier, or a plain word separates two different models;
+// no normalization rule would strip it, so reporting it as a near-miss would
+// teach the reader to merge models that are genuinely distinct.
+test("stays quiet about suffixes that separate distinct models", () => {
+  const models = [
+    row({ model_name: "deepseek-ai/DeepSeek-V3.2" }),
+    row({ model_name: "Muse/Muse-Glimmer-30B" }),
+    row({ model_name: "Qwen/Qwen3.8-Flash-Next" }),
+  ];
+  const scores = [
+    { name: "deepseek-v3", score: 1 },
+    { name: "muse-glimmer", score: 1 },
+    { name: "qwen3.8-flash", score: 1 },
+  ];
 
-  assert.deepEqual(kinds(findings), ["near-miss"]);
-  assert.match(findings[0].subject, /on the catalog name/);
+  assert.deepEqual(kinds(joinAnomalies(models, scores)), []);
 });
 
 test("stays quiet when the names are unrelated rather than near", () => {
@@ -112,23 +135,4 @@ test("counts findings by kind with the most common first", () => {
   const findings = [{ kind: "a" }, { kind: "b" }, { kind: "a" }];
 
   assert.deepEqual(summarize(findings), [["a", 2], ["b", 1]]);
-});
-
-test("stays quiet while an override is still fixing a gap", () => {
-  assert.deepEqual(overrideAnomalies([row({ model_name: "moonshotai/Kimi-K3" })]), []);
-});
-
-test("reports an override the catalog has caught up to", () => {
-  const findings = overrideAnomalies([
-    row({
-      model_name: "moonshotai/Kimi-K3",
-      tags: ["openai", "tools", "reasoning", "can-disable-reasoning"],
-    }),
-  ]);
-
-  assert.deepEqual(kinds(findings), ["tag-override-redundant"]);
-});
-
-test("reports an override for a model that left the catalog", () => {
-  assert.deepEqual(kinds(overrideAnomalies([row()])), ["tag-override-stale"]);
 });

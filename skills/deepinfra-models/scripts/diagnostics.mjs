@@ -9,11 +9,23 @@
 // Findings are grouped by cause rather than listed per model. Twenty-one
 // separate near misses are one normalization rule waiting to be written, and
 // grouping is what makes that visible.
-import { tagOverrides } from "../../../index.ts";
-import { effortlessName, normalizeName } from "./match.mjs";
+import { EFFORT_SUFFIXES, PACKAGING_SUFFIXES, effortlessName, normalizeName } from "./match.mjs";
 
 const SHARED_PREFIX_MIN_LENGTH = 8;
 const SAMPLE_SIZE = 4;
+
+// A near-miss is actionable only when the extra word is one a normalization
+// rule could strip. Packaging and dates come off either side; an effort word
+// comes off only the source side, because stripping it from a catalog name
+// would merge a tier like Qwen3.8-Max onto a different model. Anything else —
+// a version digit, a size tier, a plain word — separates two different models,
+// and reporting it would teach the reader to merge them.
+function isPlausibleSuffix(suffix, sourceCarriesIt) {
+  if (PACKAGING_SUFFIXES.includes(suffix)) return true;
+  if (/^\d{4}$/.test(suffix) || /^(?:19|20)\d{6}$/.test(suffix)) return true;
+  if (sourceCarriesIt && EFFORT_SUFFIXES.includes(suffix)) return true;
+  return false;
+}
 
 function finding(kind, subject, detail, hint) {
   return { kind, subject, detail, hint };
@@ -74,34 +86,6 @@ export function catalogAnomalies(models) {
   return findings;
 }
 
-// The extension adds missing tags to a few models whose catalog entry is wrong.
-// A catalog that now carries those tags makes the override redundant, and a
-// model that vanished makes it dead; either way the entry should go, so the
-// override cannot quietly grow into a model catalog of its own. This runs over
-// the unfiltered rows, because a filter that hides the model would otherwise
-// read as the model being gone.
-export function overrideAnomalies(models) {
-  const byId = new Map(models.map((model) => [model.id, model]));
-  const findings = [];
-  const redundant = [];
-  const stale = [];
-
-  for (const { model, tags } of tagOverrides()) {
-    const entry = byId.get(model);
-    if (!entry) stale.push(model);
-    else if (tags.every((tag) => entry.tags.includes(tag))) redundant.push(model);
-  }
-
-  if (redundant.length > 0) {
-    findings.push(finding("tag-override-redundant", plural(redundant.length, "override"), "adds tags the catalog already carries", `delete the override: ${sample(redundant)}`));
-  }
-  if (stale.length > 0) {
-    findings.push(finding("tag-override-stale", plural(stale.length, "override"), "names a model the catalog no longer lists", `delete the override: ${sample(stale)}`));
-  }
-
-  return findings;
-}
-
 // Why did an unscored model miss? Usually the source simply lacks it, but
 // sometimes the names differ by one meaningful word and the normalization is at
 // fault. Reporting the near miss is what lets a later run tighten the rules
@@ -125,8 +109,10 @@ export function joinAnomalies(models, scores) {
     families.set(key, bucket);
   }
 
-  for (const ids of families.values()) {
-    if (ids.length > 1) {
+  for (const [key, ids] of families) {
+    // A family that never joined a score has nothing to share; reporting it as
+    // shared would contradict the ranking, which marks no such family with `~`.
+    if (ids.length > 1 && (sourceKeys.has(key) || effortKeys.has(key))) {
       findings.push(finding("shared-score", plural(ids.length, "model"), "collapse onto one benchmark name, so they share a score", `verify the variants really score alike: ${ids.join(", ")}`));
     }
   }
@@ -148,6 +134,7 @@ export function joinAnomalies(models, scores) {
     // the catalog has calls for stripping it from catalog names.
     const sourceCarriesIt = candidateKey.startsWith(key);
     const suffix = sourceCarriesIt ? candidateKey.slice(key.length) : key.slice(candidateKey.length);
+    if (!isPlausibleSuffix(suffix, sourceCarriesIt)) continue;
     const group = `${suffix}:${sourceCarriesIt ? "source" : "catalog"}`;
     const bucket = missesBySuffix.get(group) ?? { suffix, sourceCarriesIt, ids: [], example: candidateName };
     bucket.ids.push(model.id);

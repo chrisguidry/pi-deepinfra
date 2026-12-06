@@ -55,11 +55,13 @@ pay rather than what some other provider charges.
 
 ## Reading the output
 
-Both sources are keyless and both cover a bit over half the catalog, and they
-disagree on which half: Arena indexes human preference, Epoch indexes benchmark
-results. Run both before concluding anything is unbenchmarked. When you report
-a finding, carry the coverage line with it — "scored 54 of 97" — because the
-misses include brand-new models.
+Both sources are keyless and both cover a bit over half the catalog on their
+default configs, and they disagree on which half: Arena indexes human
+preference, Epoch indexes benchmark results. A config ranks a narrower slice
+than the default, and `webdev`, the coding leaderboard recommended above, is
+narrower still, so a coding question meets more unscored entries. Run both
+before concluding anything is unbenchmarked, and carry the coverage line with
+your finding — "scored 54 of 97" — because the misses include brand-new models.
 
 The script marks a score shared across a model family with `~`. A dated
 snapshot and its base model share one score because no source distinguishes
