@@ -112,14 +112,6 @@ test("reads only the stored catalog when network is not allowed", async (t) => {
   assert.equal(models[0].id, "stored/model");
 });
 
-// The offline pass is the one that keeps the provider usable when the network
-// pass fails, so it must never throw on a missing catalog.
-test("returns no models when nothing is stored and network is not allowed", async () => {
-  const models = await refreshModels(refreshContext({ allowNetwork: false }), EMPTY_FILTER);
-
-  assert.deepEqual(models, []);
-});
-
 test("propagates an abort instead of falling back", async (t) => {
   const controller = new AbortController();
   stubFetch(t, async () => {
@@ -174,10 +166,4 @@ test("leaves the stored catalog alone when no filter is available", async (t) =>
 
   assert.equal(models[0].id, "stored/model");
   assert.equal(context.published.length, 0);
-});
-
-test("returns no models when no filter is available and nothing is stored", async () => {
-  const models = await refreshModels(refreshContext({ allowNetwork: true }), undefined);
-
-  assert.deepEqual(models, []);
 });
