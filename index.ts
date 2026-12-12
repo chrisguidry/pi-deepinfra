@@ -201,9 +201,9 @@ export async function refreshModels(
   return firstStartModels(context.signal);
 }
 
-// pi waits this long for its own startup model refresh, and the restore pass
-// that calls firstStartModels gets no signal from pi, so without a timeout a
-// hung connection would hang startup.
+// pi waits this long for its own startup model refresh. The signal pi hands
+// the restore pass that calls firstStartModels never aborts, so without a
+// timeout a hung connection would hang startup.
 const FIRST_START_TIMEOUT_MS = 15_000;
 
 // With nothing stored, the list has to come from somewhere before pi resolves
