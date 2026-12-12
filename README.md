@@ -39,6 +39,52 @@ If `DEEPINFRA_API_KEY` is set, it wins over the `models.json` entry, because ext
 
 Open the model picker with `/model` (or `Ctrl+P`). Pi refreshes catalogs, and the DeepInfra models appear. With no key configured the models load but stay hidden, like other providers.
 
+## Headless use
+
+You can run pi with a DeepInfra model and no person at the keyboard, for
+example from a container or a CI job with a fresh agent directory each run:
+
+```bash
+echo "Summarize the open issues" | pi --mode json -p --no-session \
+  --model deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017
+```
+
+Print mode and JSON mode never refresh model catalogs from the network, and
+`pi update --models` does not load extensions, so neither can fill an empty
+model store with DeepInfra's models. When the store has no DeepInfra models,
+the extension downloads the catalog during pi's startup restore, before pi
+looks up `--model`. That first download waits at most 15 seconds. If it fails,
+pi reports the model as not found.
+
+The first download registers every model that passes the requirements in
+[What gets registered](#what-gets-registered), without the `include` and
+`exclude` settings, because pi cannot read settings that early. It stays in
+memory and is not written to the model store. Pi's first network refresh, in
+an interactive or RPC session, writes the filtered list as usual. The download is
+saved to the [shared cache](#choosing-a-model), so later starts within six
+hours read it from there instead of downloading again. With `PI_OFFLINE` set
+or `--offline`, the extension reads a cache saved within those six hours and
+never downloads.
+
+A container that runs pi this way needs:
+
+- Node 24 or later, which this package requires.
+- `DEEPINFRA_API_KEY` in the environment.
+- HTTPS access to `api.deepinfra.com`, for the catalog and for the requests.
+- The extension, either installed with `pi install` or as a copy of this
+  repository on disk. A local copy needs no `npm install`: the extension has
+  no runtime dependencies. List it by absolute path under `packages` in the
+  agent directory's `settings.json`, or pass the path with `-e`:
+
+```json
+{
+  "packages": ["/opt/pi-deepinfra"]
+}
+```
+
+A writable cache directory (`$XDG_CACHE_HOME`, or `~/.cache`) is optional.
+Without one, every start downloads the catalog.
+
 ## Choosing a model
 
 The package ships a [skill](skills/deepinfra-models/SKILL.md) for questions about which model to use. Ask pi "what's the cheapest model here with vision?" or "which model is the best value for coding right now?", or ask it to pick the model for a subagent, and it runs the bundled script rather than guessing from stale memory:
@@ -82,7 +128,7 @@ calls. It excludes deprecated and replaced entries and non-chat models such
 as image, video, audio, and embedding models. Pi sends tool definitions on
 every request, so DeepInfra rejects requests to models that lack tool support.
 
-On each model refresh the extension fetches `https://api.deepinfra.com/models/list`, converts DeepInfra's per-token pricing into pi's per-million-token cost fields, and persists the result to pi's model store. The catalog is available offline after the first refresh.
+On each model refresh the extension fetches `https://api.deepinfra.com/models/list`, converts DeepInfra's per-token pricing into pi's per-million-token cost fields, and persists the result to pi's model store. The catalog is available offline after the first network refresh. Before that, a start with an empty store downloads the catalog for that run, as [Headless use](#headless-use) describes.
 
 DeepInfra publishes a list price per token and a `discount` that is the fraction off it, and its model pages show both figures with the discounted one as the price today. The extension registers the discounted price, and multiplies the cache rate by that discounted input price, which is how DeepInfra computes it.
 
@@ -117,7 +163,8 @@ applies the same filter and reports how many models it hid.
 pi cannot read settings until a session exists, so a start that only restores
 the stored models (print mode, `--list-models`, `PI_OFFLINE`) shows whatever
 subset the last network refresh stored. The filter is applied on that network
-refresh, once a session exists.
+refresh, once a session exists. A start with nothing stored shows the whole
+unfiltered list, as [Headless use](#headless-use) describes.
 
 ## Thinking levels
 

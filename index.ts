@@ -1,7 +1,7 @@
 import type { Api, Model, RefreshModelsContext, ThinkingLevelMap } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 
-import { CATALOG_CACHE_FILE, writeCache } from "./catalog-cache.js";
+import { CATALOG_CACHE_FILE, CATALOG_TTL_MS, isFresh, readCache, writeCache } from "./catalog-cache.js";
 import { EMPTY_FILTER, matchesFilter, readFilter, validateFilter } from "./model-filter.js";
 import type { ModelFilter } from "./model-filter.js";
 
@@ -197,7 +197,42 @@ export async function refreshModels(
   }
 
   const stored = context.stored;
-  return stored?.models?.length ? (stored.models as unknown as ProviderModelConfig[]) : [];
+  if (stored?.models?.length) return stored.models as unknown as ProviderModelConfig[];
+  return firstStartModels(context.signal);
+}
+
+// pi waits this long for its own startup model refresh, and the restore pass
+// that calls firstStartModels gets no signal from pi, so without a timeout a
+// hung connection would hang startup.
+const FIRST_START_TIMEOUT_MS = 15_000;
+
+// With nothing stored, the list has to come from somewhere before pi resolves
+// --model. Print and JSON modes never run a network refresh at all, and
+// `pi update --models` does not load extensions, so on a fresh agent directory
+// (a container, a CI job) this restore pass is the only chance. It runs before
+// pi can read the settings, so the list is unfiltered and stays in memory: the
+// first network refresh that can read the settings writes the filtered store.
+//
+// The shared catalog cache keeps the extra offline passes pi runs on auth and
+// config changes from downloading again while the store is still empty.
+async function firstStartModels(signal: AbortSignal): Promise<ProviderModelConfig[]> {
+  const cached = await readCache(CATALOG_CACHE_FILE);
+  if (isFresh(cached, CATALOG_TTL_MS)) return toModels(cached.data as DeepInfraModel[]);
+  // pi's model runtime treats any PI_OFFLINE value as offline, and --offline
+  // sets it, so the same test keeps this download out of an offline start.
+  if (process.env.PI_OFFLINE !== undefined) return [];
+  let catalog: DeepInfraModel[];
+  try {
+    catalog = await fetchCatalog(AbortSignal.any([signal, AbortSignal.timeout(FIRST_START_TIMEOUT_MS)]));
+  } catch {
+    // A throw here would make pi skip this provider's network pass, which is
+    // the one that reports a failed download where a person can see it.
+    return [];
+  }
+  // The skill reads the cached filter to know what the provider hides. This
+  // download applied none, so the last network refresh's filter stays.
+  await writeCache(CATALOG_CACHE_FILE, { data: catalog, filter: cached?.filter });
+  return toModels(catalog);
 }
 
 export default function (pi: ExtensionAPI) {
