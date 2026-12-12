@@ -2,7 +2,8 @@
 
 [![CI](https://github.com/chrisguidry/pi-deepinfra/actions/workflows/ci.yml/badge.svg)](https://github.com/chrisguidry/pi-deepinfra/actions/workflows/ci.yml)
 
-A [pi](https://pi.dev) extension that registers [DeepInfra](https://deepinfra.com) as a model provider. The catalog is discovered live, so there are no hard-wired model entries.
+A [pi](https://pi.dev) extension that registers [DeepInfra](https://deepinfra.com)
+as a model provider. It reads the available models from DeepInfra's catalog.
 
 ## Install
 
@@ -14,7 +15,7 @@ Restart pi, or run `/reload`, after installing.
 
 ## Setup
 
-Set the `DEEPINFRA_API_KEY` environment variable to your DeepInfra token, and you are done:
+Set the `DEEPINFRA_API_KEY` environment variable to your DeepInfra token.
 
 ```bash
 export DEEPINFRA_API_KEY=...
@@ -48,21 +49,38 @@ node skills/deepinfra-models/scripts/models.mjs score --source arena --limit 15
 node skills/deepinfra-models/scripts/models.mjs show GLM-5.3-Flash
 ```
 
-Everything is read from DeepInfra and from keyless benchmark sources: scores come from the Arena's published leaderboard and from Epoch AI's benchmark CSV, while prices always come from DeepInfra, so an intelligence-per-dollar figure reflects what you actually pay. Each source covers a bit over half the catalog and they disagree on which half, so the script names the models it could not score instead of quietly ranking a shorter list.
+When you compare scores per dollar, the prices come from DeepInfra.
+Scores come from Arena's published leaderboard or Epoch AI's benchmark
+CSV. Neither benchmark needs an API key. They cover different parts of
+the catalog, so the script lists models it couldn't score.
 
-The provider and the skill share a cache in `$XDG_CACHE_HOME/pi-deepinfra`. The extension writes the raw catalog there on every model refresh, so a question asked after a refresh downloads nothing, and the skill caches each benchmark source beside it for six hours. Epoch's copy is revalidated with an ETag rather than refetched. Each run says where its numbers came from; `--refresh` ignores the cache.
+The provider and the skill share a cache in `$XDG_CACHE_HOME/pi-deepinfra`.
+Whenever the extension refreshes the model list, it saves the raw
+catalog there. The skill can then read it without another download.
+It caches benchmark data for six hours and uses an ETag to check
+whether Epoch's data has changed. Each run reports the sources it
+used. Pass `--refresh` to ignore the cache.
 
-A run also reports any data ambiguity it hit — a join that nearly happened, a context window that came from a default, a price that looks wrong — because those reports are how the script gets better. `--diagnose` prints each one with the evidence and a suggested fix:
+The script reports uncertain model matches, context windows based on defaults,
+and suspect prices. Run it with `--diagnose` to see the evidence and a
+suggested fix for each report.
 
 ```bash
 node skills/deepinfra-models/scripts/models.mjs score --source epoch --diagnose
 ```
 
-Neither the script nor the skill keeps a list of model names or aliases. Joining DeepInfra's ids to another site's names is done by rule at query time, so a model released tomorrow needs no change here. [The reference](skills/deepinfra-models/reference.md) covers the pricing arithmetic, the tag semantics, and the source schemas.
+The script matches DeepInfra model IDs to benchmark names at query
+time. It uses matching rules so you don't have to maintain a list of
+names or aliases as new models appear. [The reference](skills/deepinfra-models/reference.md)
+explains how the script calculates prices, what the tags mean, and
+how each source structures its data.
 
 ## What gets registered
 
-The extension keeps only serving text-generation models that can call tools, and drops the rest: deprecated and replaced entries, models without tool calling, and every non-chat model (image, video, audio, embeddings). Pi sends tool definitions on every request, so a model without tool calling fails on DeepInfra. The filter keeps roughly 90 models from a catalog of over 400.
+The extension registers active text-generation models that support tool
+calls. It excludes deprecated and replaced entries and non-chat models such
+as image, video, audio, and embedding models. Pi sends tool definitions on
+every request, so DeepInfra rejects requests to models that lack tool support.
 
 On each model refresh the extension fetches `https://api.deepinfra.com/models/list`, converts DeepInfra's per-token pricing into pi's per-million-token cost fields, and persists the result to pi's model store. The catalog is available offline after the first refresh.
 
@@ -72,8 +90,8 @@ Every model is registered with `supportsDeveloperRole: false`. DeepInfra's OpenA
 
 ## Narrowing the model list
 
-DeepInfra serves over 400 models, and every serving one registers by default.
-To keep `/model` to a subset, set `include` and `exclude` under `deepinfra` in
+To narrow the models that pass the requirements above and appear in `/model`,
+set `include` and `exclude` under `deepinfra` in
 `~/.pi/agent/settings.json`:
 
 ```json
