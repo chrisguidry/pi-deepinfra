@@ -82,7 +82,8 @@ A container that runs pi this way needs:
 }
 ```
 
-A writable cache directory (`$XDG_CACHE_HOME`, or `~/.cache`) is optional.
+A writable cache directory (`$XDG_CACHE_HOME`, or `~/.cache`, or
+`~/Library/Caches` on macOS) is optional.
 Without one, every start downloads the catalog.
 
 ## Choosing a model
@@ -100,7 +101,9 @@ Scores come from Arena's published leaderboard or Epoch AI's benchmark
 CSV. Neither benchmark needs an API key. They cover different parts of
 the catalog, so the script lists models it couldn't score.
 
-The provider and the skill share a cache in `$XDG_CACHE_HOME/pi-deepinfra`.
+The provider and the skill share a cache in `pi-deepinfra` under
+`$XDG_CACHE_HOME`, which defaults to `~/.cache`, or to `~/Library/Caches`
+on macOS.
 Whenever the extension refreshes the model list, it saves the raw
 catalog there. The skill can then read it without another download.
 It caches benchmark data for six hours and uses an ETag to check
@@ -123,10 +126,11 @@ how each source structures its data.
 
 ## What gets registered
 
-The extension registers active text-generation models that support tool
-calls. It excludes deprecated and replaced entries and non-chat models such
-as image, video, audio, and embedding models. Pi sends tool definitions on
-every request, so DeepInfra rejects requests to models that lack tool support.
+The extension registers active text-generation models that carry the `openai`
+tag and the `tools` tag. It excludes deprecated and replaced entries and
+non-chat models such as image, video, audio, and embedding models. Pi sends
+tool definitions on every request, so DeepInfra rejects requests to models that
+lack tool support.
 
 On each model refresh the extension fetches `https://api.deepinfra.com/models/list`, converts DeepInfra's per-token pricing into pi's per-million-token cost fields, and persists the result to pi's model store. The catalog is available offline after the first network refresh. Before that, a start with an empty store downloads the catalog for that run, as [Headless use](#headless-use) describes.
 
@@ -138,7 +142,9 @@ Every model is registered with `supportsDeveloperRole: false`. DeepInfra's OpenA
 
 To narrow the models that pass the requirements above and appear in `/model`,
 set `include` and `exclude` under `deepinfra` in
-`~/.pi/agent/settings.json`:
+`~/.pi/agent/settings.json`, or in the `settings.json` of the directory
+that `PI_CODING_AGENT_DIR` names, or in a project's `.pi/settings.json`,
+which overrides the agent directory's:
 
 ```json
 {
@@ -150,7 +156,9 @@ set `include` and `exclude` under `deepinfra` in
 ```
 
 A token is a DeepInfra tag, like `tools`, `multimodal`, or `reasoning`, matched
-exactly against the catalog. `zdr` is the one token that is not a tag: it means
+exactly against the catalog. An unknown key under `deepinfra`, or a token that
+matches no tag in the catalog, fails the model refresh with an error rather
+than registering nothing. `zdr` is the one token that is not a tag: it means
 DeepInfra-hosted (zero retention), and reads true when the catalog's `zdr`
 field is set and otherwise for non-partner models.
 
