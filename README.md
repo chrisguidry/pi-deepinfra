@@ -52,19 +52,21 @@ echo "Summarize the open issues" | pi --mode json -p --no-session \
 Print mode and JSON mode never refresh model catalogs from the network, and
 `pi update --models` does not load extensions, so neither can fill an empty
 model store with DeepInfra's models. When the store has no DeepInfra models,
-the extension downloads the catalog during pi's startup restore, before pi
-looks up `--model`. That first download waits at most 15 seconds. If it fails,
-pi reports the model as not found.
+the models have to come from the extension itself. It downloads the catalog as
+pi loads it, which pi waits for before it looks up `--model`. The first attempt
+waits at most 5 seconds and a second one at most 15. If both fail, the extension
+prints the reason to stderr and pi reports the model as not found.
 
-The first download registers every model that passes the requirements in
+That download registers every model that passes the requirements in
 [What gets registered](#what-gets-registered), without the `include` and
 `exclude` settings, because pi cannot read settings that early. It stays in
 memory and is not written to the model store. Pi's first network refresh, in
 an interactive or RPC session, writes the filtered list as usual. The download is
 saved to the [shared cache](#choosing-a-model), so later starts within six
-hours read it from there instead of downloading again. With `PI_OFFLINE` set
-or `--offline`, the extension reads a cache saved within those six hours and
-never downloads.
+hours read it from there instead of downloading again. A start with an older
+cache makes one attempt to download, and uses the older list if that fails.
+With `PI_OFFLINE` set or `--offline`, the extension uses the cache whatever its
+age and never downloads.
 
 A container that runs pi this way needs:
 

@@ -10,8 +10,11 @@ import { stubFetch } from "./stub-fetch.mjs";
 // The settings-filter refresh test writes the catalog cache, so keep it out of
 // the real one.
 process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), "pi-deepinfra-register-cache-"));
+// Registering downloads the catalog when none is cached. first-start.test.mjs
+// covers that, so these tests register offline.
+process.env.PI_OFFLINE = "1";
 
-function registeredProvider(t, envValue, getSettings) {
+async function registeredProvider(t, envValue, getSettings) {
   const original = process.env.DEEPINFRA_API_KEY;
   if (envValue === undefined) {
     delete process.env.DEEPINFRA_API_KEY;
@@ -27,7 +30,7 @@ function registeredProvider(t, envValue, getSettings) {
   });
 
   let registered;
-  registerDeepInfra({
+  await registerDeepInfra({
     registerProvider: (id, config) => {
       registered = { id, config };
     },
@@ -36,20 +39,20 @@ function registeredProvider(t, envValue, getSettings) {
   return registered;
 }
 
-test("registers the deepinfra provider", (t) => {
-  const { id, config } = registeredProvider(t, undefined);
+test("registers the deepinfra provider", async (t) => {
+  const { id, config } = await registeredProvider(t, undefined);
   assert.equal(id, "deepinfra");
   assert.equal(config.baseUrl, "https://api.deepinfra.com/v1/openai");
   assert.equal(config.api, "openai-completions");
 });
 
-test("registers the env var reference when DEEPINFRA_API_KEY is set", (t) => {
-  const { config } = registeredProvider(t, "dik-test");
+test("registers the env var reference when DEEPINFRA_API_KEY is set", async (t) => {
+  const { config } = await registeredProvider(t, "dik-test");
   assert.equal(config.apiKey, "$DEEPINFRA_API_KEY");
 });
 
-test("registers no apiKey when DEEPINFRA_API_KEY is not set", (t) => {
-  const { config } = registeredProvider(t, undefined);
+test("registers no apiKey when DEEPINFRA_API_KEY is not set", async (t) => {
+  const { config } = await registeredProvider(t, undefined);
   assert.equal("apiKey" in config, false);
 });
 
@@ -65,7 +68,7 @@ test("the registered refreshModels reads the include filter from settings", asyn
       { model_name: "lab/vision", type: "text-generation", tags: ["openai", "tools", "multimodal"], max_tokens: 131072 },
     ],
   }));
-  const { config } = registeredProvider(t, undefined, () => ({
+  const { config } = await registeredProvider(t, undefined, () => ({
     deepinfra: { include: ["multimodal"], exclude: [] },
   }));
   const published = [];
@@ -97,7 +100,7 @@ test("the registered refreshModels restores the stored catalog when settings are
   stubFetch(t, async () => {
     throw new Error("fetch must not be called");
   });
-  const { config } = registeredProvider(t, undefined, unreadableSettings);
+  const { config } = await registeredProvider(t, undefined, unreadableSettings);
 
   const models = await config.refreshModels({
     allowNetwork: false,
@@ -116,7 +119,7 @@ test("the registered refreshModels restores the stored catalog when a setting is
   stubFetch(t, async () => {
     throw new Error("fetch must not be called");
   });
-  const { config } = registeredProvider(t, undefined, () => ({ deepinfra: { includes: ["zdr"] } }));
+  const { config } = await registeredProvider(t, undefined, () => ({ deepinfra: { includes: ["zdr"] } }));
 
   const models = await config.refreshModels({
     allowNetwork: false,
@@ -134,7 +137,7 @@ test("the registered refreshModels keeps the stored catalog when settings are un
   stubFetch(t, async () => {
     throw new Error("fetch must not be called");
   });
-  const { config } = registeredProvider(t, undefined, unreadableSettings);
+  const { config } = await registeredProvider(t, undefined, unreadableSettings);
   const published = [];
 
   const models = await config.refreshModels({
@@ -155,7 +158,7 @@ test("the registered refreshModels keeps the stored catalog when settings are un
 // fail the refresh instead of quietly registering every model.
 test("a malformed deepinfra setting still fails the refresh", async (t) => {
   stubFetch(t, async () => ({ ok: true, json: async () => [] }));
-  const { config } = registeredProvider(t, undefined, () => ({ deepinfra: { includes: ["zdr"] } }));
+  const { config } = await registeredProvider(t, undefined, () => ({ deepinfra: { includes: ["zdr"] } }));
 
   await assert.rejects(
     async () =>
