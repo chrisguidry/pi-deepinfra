@@ -168,6 +168,7 @@ export function toModels(catalog: DeepInfraModel[], filter: ModelFilter = EMPTY_
 export async function refreshModels(
   context: RefreshModelsContext,
   filter: ModelFilter | undefined,
+  firstModels: ProviderModelConfig[] = [],
 ): Promise<ProviderModelConfig[]> {
   // pi calls this twice: once with the network off to restore the catalog it
   // already has, then again with the network on. The stored list belongs to the
@@ -198,44 +199,80 @@ export async function refreshModels(
 
   const stored = context.stored;
   if (stored?.models?.length) return stored.models as unknown as ProviderModelConfig[];
-  return firstStartModels(context.signal);
+  // pi publishes this over the registered list, so an empty one would erase it.
+  return firstModels;
 }
 
-// pi waits this long for its own startup model refresh. The signal pi hands
-// the restore pass that calls firstStartModels never aborts, so without a
-// timeout a hung connection would hang startup.
-const FIRST_START_TIMEOUT_MS = 15_000;
+// The catalog usually arrives in under a second, and now and then a download
+// hangs. A short first attempt gets past a hang quickly, and a longer second
+// one leaves time for a slow connection.
+const FIRST_TIMEOUT_MS = 5_000;
+const RETRY_TIMEOUT_MS = 15_000;
 
-// With nothing stored, the list has to come from somewhere before pi resolves
-// --model. Print and JSON modes never run a network refresh at all, and
-// `pi update --models` does not load extensions, so on a fresh agent directory
-// (a container, a CI job) this restore pass is the only chance. It runs before
-// pi can read the settings, so the list is unfiltered and stays in memory: the
-// first network refresh that can read the settings writes the filtered store.
+// fetch reports most network failures as "fetch failed" and keeps the reason
+// in the cause.
+function describeFailure(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message;
+}
+
+// A cached catalog that does not convert is a cache miss, like one that does not
+// parse.
+function modelsFromCache(cached: { data?: unknown } | null): ProviderModelConfig[] | undefined {
+  if (!cached) return undefined;
+  try {
+    return toModels(cached.data as DeepInfraModel[]);
+  } catch {
+    return undefined;
+  }
+}
+
+// The models to register as the extension loads. pi awaits that, and nothing
+// else in its startup can be relied on to wait for a download. Print and JSON
+// modes never run a network refresh, and `pi update --models` does not load
+// extensions, so on a fresh agent directory (a container, a CI job) the model
+// store stays empty. A refresh that restores from the store cannot fill in for
+// it: pi starts one for every provider an extension registers, each cancels the
+// one before, and pi resolves --model as soon as the one it awaits settles,
+// even when a later one cancelled it.
 //
-// The shared catalog cache keeps the extra offline passes pi runs on auth and
-// config changes from downloading again while the store is still empty.
-async function firstStartModels(signal: AbortSignal): Promise<ProviderModelConfig[]> {
+// pi cannot read the settings this early, so the list is unfiltered and stays
+// in memory. The first network refresh that can read them writes the filtered
+// store.
+//
+// This never throws, because pi drops an extension whose factory throws.
+async function firstStartModels(): Promise<ProviderModelConfig[]> {
   const cached = await readCache(CATALOG_CACHE_FILE);
-  if (isFresh(cached, CATALOG_TTL_MS)) return toModels(cached.data as DeepInfraModel[]);
+  const cachedModels = modelsFromCache(cached);
+  if (isFresh(cached, CATALOG_TTL_MS) && cachedModels) return cachedModels;
   // pi's model runtime treats any PI_OFFLINE value as offline, and --offline
   // sets it, so the same test keeps this download out of an offline start.
-  if (process.env.PI_OFFLINE !== undefined) return [];
-  let catalog: DeepInfraModel[];
-  try {
-    catalog = await fetchCatalog(AbortSignal.any([signal, AbortSignal.timeout(FIRST_START_TIMEOUT_MS)]));
-  } catch {
-    // A throw here would make pi skip this provider's network pass, which is
-    // the one that reports a failed download where a person can see it.
-    return [];
+  if (process.env.PI_OFFLINE !== undefined) return cachedModels ?? [];
+
+  // An old catalog is good enough to start with, so it is not worth a second
+  // wait on a network that is down.
+  const timeouts = cachedModels ? [FIRST_TIMEOUT_MS] : [FIRST_TIMEOUT_MS, RETRY_TIMEOUT_MS];
+  let failure: unknown;
+  for (const timeout of timeouts) {
+    try {
+      const catalog = await fetchCatalog(AbortSignal.timeout(timeout));
+      const models = toModels(catalog);
+      // The skill reads the cached filter to know what the provider hides. This
+      // download applied none, so the last network refresh's filter stays.
+      await writeCache(CATALOG_CACHE_FILE, { data: catalog, filter: cached?.filter });
+      return models;
+    } catch (error) {
+      failure = error;
+    }
   }
-  // The skill reads the cached filter to know what the provider hides. This
-  // download applied none, so the last network refresh's filter stays.
-  await writeCache(CATALOG_CACHE_FILE, { data: catalog, filter: cached?.filter });
-  return toModels(catalog);
+  // Without this, all that pi says is that the model was not found.
+  console.error(`pi-deepinfra: could not download the DeepInfra catalog: ${describeFailure(failure)}`);
+  return cachedModels ?? [];
 }
 
-export default function (pi: ExtensionAPI) {
+export default async function (pi: ExtensionAPI) {
+  const firstModels = await firstStartModels();
+
   // pi binds its extension runtime after this factory runs, so every action
   // method, getSettings included, throws until a session exists. The restore
   // pass that runs during startup is before that point, so it cannot read the
@@ -269,11 +306,11 @@ export default function (pi: ExtensionAPI) {
     baseUrl: BASE_URL,
     api: "openai-completions",
     ...(process.env.DEEPINFRA_API_KEY ? { apiKey: "$DEEPINFRA_API_KEY" } : {}),
-    models: [],
+    models: firstModels,
     // The filter is read on the network pass rather than at module load, so a
     // change lands on the next refresh without a reload. getSettings is
     // optional because the test stub registers only registerProvider.
     refreshModels: (context) =>
-      refreshModels(context, context.allowNetwork ? settingsFilter() : EMPTY_FILTER),
+      refreshModels(context, context.allowNetwork ? settingsFilter() : EMPTY_FILTER, firstModels),
   });
 }

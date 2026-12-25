@@ -5,14 +5,13 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { CATALOG_CACHE_FILE, readCache, writeCache } from "../catalog-cache.js";
-import registerDeepInfra, { refreshModels } from "../index.ts";
-import { EMPTY_FILTER } from "../model-filter.js";
+import registerDeepInfra from "../index.ts";
 import { stubFetch } from "./stub-fetch.mjs";
 
-// A first start has an empty model store: print mode, JSON mode, and a fresh
-// agent directory in a container never run pi's network refresh before pi
-// resolves --model, so the restore pass is the only one that can register the
-// catalog in time.
+// Print and JSON modes resolve --model without ever running a network refresh,
+// and pi's own startup refreshes cancel one another, so a refresh cannot be
+// trusted to register the catalog in time. pi awaits the extension's factory,
+// so these tests check what the factory itself registers.
 
 const SERVING_MODEL = {
   model_name: "example/model",
@@ -29,20 +28,6 @@ const SERVING_MODEL = {
 
 function catalogResponse(models) {
   return { ok: true, json: async () => models };
-}
-
-function refreshContext({ allowNetwork = false, stored } = {}) {
-  const published = [];
-  return {
-    allowNetwork,
-    stored,
-    signal: new AbortController().signal,
-    publish: async (publication) => {
-      published.push(publication);
-      return true;
-    },
-    published,
-  };
 }
 
 // Each test gets its own cache, so one test's download is never another's
@@ -69,14 +54,47 @@ function failingFetch() {
   throw new Error("fetch must not be called");
 }
 
-test("downloads the catalog on the restore pass when nothing is stored", async (t) => {
+async function registeredConfig(pi = {}) {
+  let registered;
+  await registerDeepInfra({
+    registerProvider: (_id, config) => {
+      registered = config;
+    },
+    ...pi,
+  });
+  return registered;
+}
+
+function refreshContext({ allowNetwork = false, stored, signal = new AbortController().signal } = {}) {
+  const published = [];
+  return {
+    allowNetwork,
+    stored,
+    signal,
+    publish: async (publication) => {
+      published.push(publication);
+      return true;
+    },
+    published,
+  };
+}
+
+function silenceErrors(t) {
+  return t.mock.method(console, "error", () => {}).mock;
+}
+
+function ids(models) {
+  return models.map((model) => model.id);
+}
+
+test("registers the downloaded catalog before any refresh runs", async (t) => {
   freshCache(t);
   setOffline(t, undefined);
   stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
 
-  const models = await refreshModels(refreshContext(), EMPTY_FILTER);
+  const config = await registeredConfig();
 
-  assert.deepEqual(models.map((model) => model.id), ["example/model"]);
+  assert.deepEqual(ids(config.models), ["example/model"]);
 });
 
 // pi prices a turn's usage from the registered model, so the first start has
@@ -86,37 +104,9 @@ test("registers discounted prices from the first-start download", async (t) => {
   setOffline(t, undefined);
   stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
 
-  const [model] = await refreshModels(refreshContext(), EMPTY_FILTER);
+  const { models: [model] } = await registeredConfig();
 
   assert.deepEqual(model.cost, { input: 0.05, output: 0.1, cacheRead: 0.025, cacheWrite: 0 });
-});
-
-// The restore pass cannot read the settings, so its download is unfiltered.
-// Persisting it would put the whole catalog where the next start expects the
-// filtered subset; the first network refresh that can read the settings
-// writes the store instead.
-test("does not persist the first-start download", async (t) => {
-  freshCache(t);
-  setOffline(t, undefined);
-  stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
-  const context = refreshContext();
-
-  await refreshModels(context, EMPTY_FILTER);
-
-  assert.equal(context.published.length, 0);
-});
-
-test("restores the stored catalog without downloading", async (t) => {
-  freshCache(t);
-  setOffline(t, undefined);
-  stubFetch(t, failingFetch);
-
-  const models = await refreshModels(
-    refreshContext({ stored: { models: [{ id: "stored/model" }], checkedAt: 1 } }),
-    EMPTY_FILTER,
-  );
-
-  assert.deepEqual(models.map((model) => model.id), ["stored/model"]);
 });
 
 test("serves a fresh cached catalog instead of downloading it again", async (t) => {
@@ -125,9 +115,9 @@ test("serves a fresh cached catalog instead of downloading it again", async (t) 
   await writeCache(CATALOG_CACHE_FILE, { data: [SERVING_MODEL] });
   stubFetch(t, failingFetch);
 
-  const models = await refreshModels(refreshContext(), EMPTY_FILTER);
+  const config = await registeredConfig();
 
-  assert.deepEqual(models.map((model) => model.id), ["example/model"]);
+  assert.deepEqual(ids(config.models), ["example/model"]);
 });
 
 test("downloads again when the cached catalog is stale", async (t) => {
@@ -136,9 +126,9 @@ test("downloads again when the cached catalog is stale", async (t) => {
   await writeCache(CATALOG_CACHE_FILE, { data: [], fetchedAt: 0 });
   stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
 
-  const models = await refreshModels(refreshContext(), EMPTY_FILTER);
+  const config = await registeredConfig();
 
-  assert.deepEqual(models.map((model) => model.id), ["example/model"]);
+  assert.deepEqual(ids(config.models), ["example/model"]);
 });
 
 // The skill reads the cached filter to know which models the provider hides.
@@ -151,7 +141,7 @@ test("keeps the cached filter when it caches the first-start download", async (t
   await writeCache(CATALOG_CACHE_FILE, { data: [], fetchedAt: 0, filter });
   stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
 
-  await refreshModels(refreshContext(), EMPTY_FILTER);
+  await registeredConfig();
 
   const entry = await readCache(CATALOG_CACHE_FILE);
   assert.deepEqual(entry.filter, filter);
@@ -163,55 +153,130 @@ test("does not download on a first start under PI_OFFLINE", async (t) => {
   setOffline(t, "1");
   stubFetch(t, failingFetch);
 
-  const models = await refreshModels(refreshContext(), EMPTY_FILTER);
+  const config = await registeredConfig();
 
-  assert.deepEqual(models, []);
+  assert.deepEqual(config.models, []);
 });
 
-// A throw from the restore pass makes pi skip the network pass for this
-// provider, so a failed first-start download has to end as an empty list.
-test("returns no models when the first-start download fails", async (t) => {
+test("serves a stale cached catalog under PI_OFFLINE", async (t) => {
+  freshCache(t);
+  setOffline(t, "1");
+  await writeCache(CATALOG_CACHE_FILE, { data: [SERVING_MODEL], fetchedAt: 0 });
+  stubFetch(t, failingFetch);
+
+  const config = await registeredConfig();
+
+  assert.deepEqual(ids(config.models), ["example/model"]);
+});
+
+test("downloads again when the first download fails", async (t) => {
   freshCache(t);
   setOffline(t, undefined);
+  const errors = silenceErrors(t);
+  const responses = [{ ok: false, status: 503 }, catalogResponse([SERVING_MODEL])];
+  stubFetch(t, async () => responses.shift());
+
+  const config = await registeredConfig();
+
+  assert.deepEqual(ids(config.models), ["example/model"]);
+  assert.equal(errors.callCount(), 0);
+});
+
+test("serves the stale cached catalog and says why when the download fails", async (t) => {
+  freshCache(t);
+  setOffline(t, undefined);
+  const errors = silenceErrors(t);
+  await writeCache(CATALOG_CACHE_FILE, { data: [SERVING_MODEL], fetchedAt: 0 });
   stubFetch(t, async () => ({ ok: false, status: 503 }));
 
-  const models = await refreshModels(refreshContext(), EMPTY_FILTER);
+  const config = await registeredConfig();
 
-  assert.deepEqual(models, []);
+  assert.deepEqual(ids(config.models), ["example/model"]);
+  assert.match(errors.calls[0].arguments[0], /HTTP 503/);
 });
 
-// pi publishes whatever a network pass returns over the list the restore pass
-// registered, so a network pass that cannot read the settings must not wipe
-// the first-start list with an empty one.
-test("serves the first-start catalog from a network pass that cannot read the settings", async (t) => {
+// pi drops an extension whose factory throws, and its network refresh with it,
+// so a failed first start still has to register the provider.
+test("registers no models and says why when every download fails", async (t) => {
   freshCache(t);
   setOffline(t, undefined);
+  const errors = silenceErrors(t);
+  stubFetch(t, async () => {
+    throw new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND api.deepinfra.com") });
+  });
+
+  const config = await registeredConfig();
+
+  assert.deepEqual(config.models, []);
+  assert.match(errors.calls[0].arguments[0], /fetch failed: getaddrinfo ENOTFOUND/);
+});
+
+test("registers no models when the catalog is not a list", async (t) => {
+  freshCache(t);
+  setOffline(t, undefined);
+  silenceErrors(t);
+  stubFetch(t, async () => catalogResponse({ detail: "unavailable" }));
+
+  const config = await registeredConfig();
+
+  assert.deepEqual(config.models, []);
+});
+
+test("downloads the catalog when the cached one is malformed", async (t) => {
+  freshCache(t);
+  setOffline(t, undefined);
+  await writeCache(CATALOG_CACHE_FILE, { data: { detail: "unavailable" } });
   stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
-  const context = refreshContext({ allowNetwork: true });
 
-  const models = await refreshModels(context, undefined);
+  const config = await registeredConfig();
 
-  assert.deepEqual(models.map((model) => model.id), ["example/model"]);
+  assert.deepEqual(ids(config.models), ["example/model"]);
+});
+
+// pi publishes whatever a refresh returns over the registered list, so with
+// nothing stored a refresh has to repeat that list, not empty it.
+test("a restore with nothing stored keeps the first-start catalog without downloading", async (t) => {
+  freshCache(t);
+  setOffline(t, undefined);
+  const responses = [catalogResponse([SERVING_MODEL])];
+  stubFetch(t, async () => responses.shift() ?? failingFetch());
+  const config = await registeredConfig();
+  const context = refreshContext({ signal: AbortSignal.abort() });
+
+  const models = await config.refreshModels(context);
+
+  assert.deepEqual(ids(models), ["example/model"]);
+  // The list is unfiltered, and the store is where the next start expects the
+  // filtered subset.
   assert.equal(context.published.length, 0);
 });
 
-// The registered hook is what pi calls during startup, before the extension
-// runtime is bound and while getSettings still throws.
-test("the registered refreshModels downloads on a first start while settings are unreadable", async (t) => {
+test("a restore prefers the stored catalog to the first-start one", async (t) => {
   freshCache(t);
   setOffline(t, undefined);
   stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
-  let registered;
-  registerDeepInfra({
-    registerProvider: (_id, config) => {
-      registered = config;
-    },
+  const config = await registeredConfig();
+
+  const models = await config.refreshModels(
+    refreshContext({ stored: { models: [{ id: "stored/model" }], checkedAt: 1 } }),
+  );
+
+  assert.deepEqual(ids(models), ["stored/model"]);
+});
+
+test("a network pass that cannot read the settings keeps the first-start catalog", async (t) => {
+  freshCache(t);
+  setOffline(t, undefined);
+  stubFetch(t, async () => catalogResponse([SERVING_MODEL]));
+  const config = await registeredConfig({
     getSettings: () => {
       throw new Error("Extension runtime not initialized.");
     },
   });
+  const context = refreshContext({ allowNetwork: true });
 
-  const models = await registered.refreshModels(refreshContext());
+  const models = await config.refreshModels(context);
 
-  assert.deepEqual(models.map((model) => model.id), ["example/model"]);
+  assert.deepEqual(ids(models), ["example/model"]);
+  assert.equal(context.published.length, 0);
 });
